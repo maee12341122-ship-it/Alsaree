@@ -1,0 +1,35 @@
+workflows:
+  dokan_manager_android:
+    name: Dokan Manager - Android APK
+    max_build_duration: 60
+    instance_type: linux_x2
+
+    environment:
+      flutter: stable
+      groups:
+        - supabase_config
+
+    scripts:
+      - name: Generate Android platform files if missing
+        script: |
+          if [ ! -d android ]; then
+            flutter create --project-name dokan_manager --platforms android,ios,web .
+          fi
+
+      - name: Install Flutter dependencies
+        script: flutter pub get
+
+      - name: Analyze Dart code
+        script: flutter analyze
+
+      - name: Run tests
+        script: flutter test
+
+      - name: Build release APK
+        script: |
+          flutter build apk --release \
+            --dart-define=SUPABASE_URL="$SUPABASE_URL" \
+            --dart-define=SUPABASE_ANON_KEY="$SUPABASE_PUBLISHABLE_KEY"
+
+    artifacts:
+      - build/app/outputs/flutter-apk/app-release.apk
