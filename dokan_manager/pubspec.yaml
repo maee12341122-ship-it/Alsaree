@@ -1,0 +1,29 @@
+name: dokan_manager
+description: نظام إدارة ومحاسبة ومبيعات لمتجر تجاري باستخدام Flutter وSupabase.
+publish_to: none
+version: 1.0.0+1
+
+environment:
+  sdk: '>=3.12.0 <4.0.0'
+  flutter: '>=3.50.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  supabase_flutter: ^2.18.5
+  flutter_riverpod: ^3.5.0
+  go_router: ^18.2.1
+  intl: ^0.20.3
+  mobile_scanner: ^7.5.1
+  pdf: ^3.14.0
+  printing: ^5.14.2
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true

@@ -1,0 +1,9 @@
+include: package:flutter_lints/flutter.yaml
+
+linter:
+  rules:
+    avoid_print: true
+    always_declare_return_types: true
+    prefer_final_locals: true
+    require_trailing_commas: true
+    use_build_context_synchronously: true
