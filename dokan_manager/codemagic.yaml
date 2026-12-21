@@ -15,18 +15,25 @@ workflows:
         script: |
           flutter --version
           java -version
-          echo "Gradle wrapper: $(grep '^distributionUrl=' android/gradle/wrapper/gradle-wrapper.properties || true)"
+          echo "Gradle wrapper: $(grep '^distributionUrl=' android/gradle/wrapper/gradle-wrapper.properties)"
+          echo "AGP/Kotlin versions:"
+          grep -E 'com.android.application|org.jetbrains.kotlin.android' android/settings.gradle.kts
+
+      - name: Validate build configuration
+        script: |
+          test -f android/settings.gradle.kts
+          test -f android/app/build.gradle.kts
+          test -f android/gradle/wrapper/gradle-wrapper.properties
+          grep -q 'gradle-9.5.0-all.zip' android/gradle/wrapper/gradle-wrapper.properties
+          grep -q 'version "9.3.1"' android/settings.gradle.kts
+          grep -q 'version "2.4.20"' android/settings.gradle.kts
+          grep -q '^android.builtInKotlin=false$' android/gradle.properties
+          grep -q '^android.newDsl=false$' android/gradle.properties
 
       - name: Validate Supabase build variables
         script: |
           test -n "$SUPABASE_URL" || (echo "Missing SUPABASE_URL in supabase_config" && exit 1)
           test -n "$SUPABASE_PUBLISHABLE_KEY" || (echo "Missing SUPABASE_PUBLISHABLE_KEY in supabase_config" && exit 1)
-
-      - name: Check Android project files
-        script: |
-          test -f android/settings.gradle.kts
-          test -f android/app/build.gradle.kts
-          test -f android/gradle/wrapper/gradle-wrapper.properties
 
       - name: Install Flutter dependencies
         script: flutter pub get
