@@ -1,0 +1,4 @@
+project_id = "dokan-manager"
+
+[functions.invite-member]
+verify_jwt = true

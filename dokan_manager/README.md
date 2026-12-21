@@ -190,3 +190,28 @@ flutter analyze
 ## 10. ملفات الإعداد
 
 انسخ `.env.example` كمرجع فقط. التطبيق لا يقرأ هذا الملف تلقائياً. القيم المطلوبة أثناء التشغيل هي `SUPABASE_URL` و`SUPABASE_ANON_KEY` عبر `--dart-define` أو إعدادات CI/CD العامة. **لا تضع كلمات مرور قاعدة البيانات أو مفاتيح `service_role` في ملف يصل إلى التطبيق أو Git.**
+
+
+## إعداد Android (مضاف)
+
+المعرّف الثابت للتطبيق: `com.dokan.manager`.
+
+### توافق أدوات البناء
+إعداد Gradle مبني على Flutter 3.50: Android Gradle Plugin 9.3.1، Gradle 9.5.0، Kotlin Gradle Plugin 2.4.20، وJDK 17. يستخدم compileSdk وtargetSdk وminSdk القيم التي يحددها Flutter لتجنب عدم توافق إضافات Flutter. Flutter 3.50 يتطلب AGP 9.1.1 على الأقل ولا يدعم AGP 10.
+
+### الأذونات
+- `INTERNET`: الاتصال بـ Supabase والمزامنة.
+- `CAMERA`: مسح Barcode وQR بواسطة mobile_scanner.
+
+الكاميرا معرفة كميزة اختيارية كي يعمل التطبيق على أجهزة لا تحتوي كاميرا، وسيطلب التطبيق الإذن وقت الاستخدام. لم تتم إضافة صلاحيات التخزين الشامل أو الموقع أو الميكروفون أو جهات الاتصال لأنها ليست مطلوبة في النسخة الحالية. عند إضافة اختيار الصور أو الإشعارات لاحقاً، يجب تحديد الأذونات الخاصة بإصدار Android والإضافة المستخدمة وطلبها وقت الحاجة.
+
+### التشغيل
+1. ثبّت Flutter 3.50 وAndroid Studio وAndroid SDK وJDK 17.
+2. نفّذ `flutter doctor -v`.
+3. نفّذ `flutter pub get`.
+4. أنشئ `android/local.properties` محلياً عبر Flutter/Android Studio (لا ترفعه إلى Git).
+5. ملاحظة: ملف `gradle-wrapper.properties` موجود، لكن ملفات Wrapper التنفيذية (`gradlew` و`gradlew.bat` و`gradle-wrapper.jar`) تُولّد محلياً بواسطة Flutter/Gradle. إذا لم تظهر، نفّذ `flutter create --platforms=android .` ثم راجع ملفات Gradle ولا تسمح للأداة باستبدال إعداداتها المخصصة.
+6. تشغيل: `flutter run --dart-define=SUPABASE_URL=https://YOUR_PROJECT.supabase.co --dart-define=SUPABASE_ANON_KEY=YOUR_PUBLISHABLE_OR_ANON_KEY`
+7. بناء APK: `flutter build apk --release --dart-define=SUPABASE_URL=https://YOUR_PROJECT.supabase.co --dart-define=SUPABASE_ANON_KEY=YOUR_PUBLISHABLE_OR_ANON_KEY`
+
+توقيع Release الحالي تجريبي باستخدام debug signing فقط. قبل التوزيع أنشئ keystore خاصاً، واحفظ بياناته خارج Git واضبط توقيع release. لم يتم بناء APK في بيئة الإنشاء لعدم توفر Flutter وAndroid SDK وGradle؛ لذا يلزم تنفيذ البناء والاختبار على جهاز تطوير فعلي.
