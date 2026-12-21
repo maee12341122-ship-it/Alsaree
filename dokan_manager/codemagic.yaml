@@ -6,15 +6,27 @@ workflows:
 
     environment:
       flutter: stable
+      java: 17
       groups:
         - supabase_config
 
     scripts:
-      - name: Generate Android platform files if missing
+      - name: Show build tool versions
         script: |
-          if [ ! -d android ]; then
-            flutter create --project-name dokan_manager --platforms android,ios,web .
-          fi
+          flutter --version
+          java -version
+          echo "Gradle wrapper: $(grep '^distributionUrl=' android/gradle/wrapper/gradle-wrapper.properties || true)"
+
+      - name: Validate Supabase build variables
+        script: |
+          test -n "$SUPABASE_URL" || (echo "Missing SUPABASE_URL in supabase_config" && exit 1)
+          test -n "$SUPABASE_PUBLISHABLE_KEY" || (echo "Missing SUPABASE_PUBLISHABLE_KEY in supabase_config" && exit 1)
+
+      - name: Check Android project files
+        script: |
+          test -f android/settings.gradle.kts
+          test -f android/app/build.gradle.kts
+          test -f android/gradle/wrapper/gradle-wrapper.properties
 
       - name: Install Flutter dependencies
         script: flutter pub get
