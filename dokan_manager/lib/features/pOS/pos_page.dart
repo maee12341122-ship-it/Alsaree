@@ -18,6 +18,7 @@ class _PosPageState extends ConsumerState<PosPage> {
   final _search = TextEditingController();
   final Map<String, _CartLine> _cart = {};
   List<Map<String, dynamic>> _products = [];
+  List<Map<String, dynamic>> _customers = [];
   bool _loading = true;
   bool _saving = false;
   String? _shopId;
@@ -46,10 +47,24 @@ class _PosPageState extends ConsumerState<PosPage> {
       final client = ref.read(supabaseProvider);
       final products = await client.from('products').select().eq('shop_id', _shopId!).eq('is_archived', false).order('name');
       final balances = await client.from('inventory_balances').select('product_id,on_hand').eq('shop_id', _shopId!);
+      final customers = await client.from('customers').select('id,name,phone').eq('shop_id', _shopId!).order('name');
+      final barcodes = await client.from('product_barcodes').select('product_id,barcode').eq('shop_id', _shopId!);
+      final images = await client.from('product_images').select('product_id,storage_path,is_primary').eq('shop_id', _shopId!).order('is_primary', ascending: false);
       final qtyById = {for (final row in balances) row['product_id'] as String: (row['on_hand'] as num).toInt()};
+      final barcodeById = <String, String>{};
+      for (final row in barcodes) { barcodeById.putIfAbsent(row['product_id'] as String, () => row['barcode'] as String); }
+      final imageById = <String, String>{};
+      for (final row in images) {
+        final id = row['product_id'] as String;
+        if (imageById.containsKey(id)) continue;
+        try { imageById[id] = await client.storage.from('shop-assets').createSignedUrl(row['storage_path'] as String, 3600); } catch (_) {}
+      }
+      _customers = customers.map((row) => Map<String, dynamic>.from(row)).toList();
       _products = products.map((row) {
         final item = Map<String, dynamic>.from(row);
         item['available_qty'] = qtyById[item['id']] ?? 0;
+        item['barcode'] = barcodeById[item['id']];
+        item['image_url'] = imageById[item['id']];
         return item;
       }).toList();
     } catch (error) {
@@ -65,7 +80,8 @@ class _PosPageState extends ConsumerState<PosPage> {
     return _products.where((product) {
       final name = '${product['name']}'.toLowerCase();
       final sku = '${product['sku'] ?? ''}'.toLowerCase();
-      return name.contains(value) || sku.contains(value);
+      final barcode = '${product['barcode'] ?? ''}'.toLowerCase();
+      return name.contains(value) || sku.contains(value) || barcode.contains(value);
     }).toList();
   }
 
@@ -95,7 +111,74 @@ class _PosPageState extends ConsumerState<PosPage> {
 
   Future<void> _checkout() async {
     if (_cart.isEmpty || _shopId == null) return;
-    final fingerprint = '$_currency|$_fxToYerScaled|' +
+    final total = num.parse(scaledIntToDecimal(_totalScaled));
+    final paymentController = TextEditingController(text: total.toString());
+    String? selectedCustomerId;
+    var method = 'cash';
+    final formKey = GlobalKey<FormState>();
+    final checkout = await showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (dialogContext) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: StatefulBuilder(builder: (context, setDialogState) => AlertDialog(
+          title: const Text('تأكيد البيع'),
+          content: SizedBox(width: 420, child: Form(key: formKey, child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Text('إجمالي الفاتورة: ${moneyScaled(_totalScaled, currency: _currency)}', style: const TextStyle(fontWeight: FontWeight.bold)),
+            const SizedBox(height: 12),
+            TextFormField(
+              controller: paymentController,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: InputDecoration(labelText: 'المبلغ المدفوع الآن ($_currency)', helperText: 'اكتب 0 لتسجيل الفاتورة كاملة كدين'),
+              validator: (value) {
+                final amount = num.tryParse(value ?? '');
+                if (amount == null || amount < 0 || amount > total) return 'أدخل مبلغاً من صفر إلى إجمالي الفاتورة';
+                return null;
+              },
+            ),
+            const SizedBox(height: 10),
+            DropdownButtonFormField<String>(
+              value: method,
+              decoration: const InputDecoration(labelText: 'طريقة الدفع'),
+              items: const [DropdownMenuItem(value: 'cash', child: Text('نقداً')), DropdownMenuItem(value: 'transfer', child: Text('تحويل')), DropdownMenuItem(value: 'other', child: Text('أخرى'))],
+              onChanged: (value) => setDialogState(() => method = value ?? 'cash'),
+            ),
+            const SizedBox(height: 10),
+            DropdownButtonFormField<String?>(
+              value: selectedCustomerId,
+              decoration: const InputDecoration(labelText: 'العميل (إلزامي عند البيع الآجل)'),
+              items: [const DropdownMenuItem<String?>(value: null, child: Text('بيع نقدي بدون تسجيل عميل')), ..._customers.map((customer) => DropdownMenuItem<String?>(value: customer['id'] as String, child: Text('${customer['name']}')))],
+              onChanged: (value) => setDialogState(() => selectedCustomerId = value),
+            ),
+            Align(alignment: Alignment.centerRight, child: TextButton.icon(
+              onPressed: () async {
+                final customerId = await _createCustomerQuick();
+                if (customerId != null && dialogContext.mounted) setDialogState(() => selectedCustomerId = customerId);
+              },
+              icon: const Icon(Icons.person_add_alt_1),
+              label: const Text('إضافة عميل جديد'),
+            )),
+          ]))),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('إلغاء')),
+            FilledButton(onPressed: () {
+              if (!formKey.currentState!.validate()) return;
+              final paid = num.parse(paymentController.text);
+              if (paid < total && selectedCustomerId == null) {
+                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('اختر عميلاً عند وجود مبلغ آجل أو متبقٍ')));
+                return;
+              }
+              Navigator.pop(dialogContext, {'paid': paid, 'method': method, 'customer_id': selectedCustomerId});
+            }, child: const Text('اعتماد الفاتورة')),
+          ],
+        )),
+      ),
+    );
+    paymentController.dispose();
+    if (checkout == null) return;
+    final paid = checkout['paid'] as num;
+    final customerId = checkout['customer_id'] as String?;
+    final methodValue = checkout['method'] as String;
+    final fingerprint = '$_currency|$_fxToYerScaled|$paid|$customerId|$methodValue|' +
         (_cart.values.toList()..sort((a, b) => a.productId.compareTo(b.productId)))
             .map((line) => '${line.productId}:${line.quantity}:${line.unitPriceScaled}')
             .join('|');
@@ -105,31 +188,63 @@ class _PosPageState extends ConsumerState<PosPage> {
     }
     setState(() => _saving = true);
     try {
-      final client = ref.read(supabaseProvider);
-      final result = await client.rpc('create_sale', params: {
+      final result = await ref.read(supabaseProvider).rpc('create_sale', params: {
         'p_shop_id': _shopId,
-        'p_customer_id': null,
+        'p_customer_id': customerId,
         'p_currency': _currency,
         'p_fx_to_yer': scaledIntToDecimal(_fxToYerScaled, scale: 1000000),
         'p_discount_amount': 0,
-        'p_items': _cart.values.map((line) => {
-          'product_id': line.productId,
-          'quantity': line.quantity,
-        }).toList(),
-        'p_payments': [{'amount': scaledIntToDecimal(_totalScaled), 'method': 'cash'}],
+        'p_items': _cart.values.map((line) => {'product_id': line.productId, 'quantity': line.quantity}).toList(),
+        'p_payments': paid > 0 ? [{'amount': paid, 'method': methodValue}] : [],
         'p_idempotency_key': _pendingCheckoutKey,
       });
       _pendingCheckoutKey = null;
       _pendingCheckoutFingerprint = null;
-      _message('تم تسجيل البيع بنجاح. رقم الفاتورة: ${result['invoice_number'] ?? result}');
+      final invoiceNumber = result['invoice_number'] ?? '';
+      final balanceDue = result['balance_due'] ?? 0;
+      _message('تم تسجيل الفاتورة $invoiceNumber. المتبقي: $balanceDue $_currency');
       setState(_cart.clear);
       await _loadProducts();
+      if (mounted) context.go('/invoices');
     } catch (error) {
       _message('لم يتم اعتماد البيع: $error');
       await _loadProducts();
     } finally {
       if (mounted) setState(() => _saving = false);
     }
+  }
+
+  Future<String?> _createCustomerQuick() async {
+    final name = TextEditingController();
+    final phone = TextEditingController();
+    final createdCustomerId = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => Directionality(textDirection: TextDirection.rtl, child: AlertDialog(
+        title: const Text('إضافة عميل'),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          TextField(controller: name, decoration: const InputDecoration(labelText: 'اسم العميل')),
+          const SizedBox(height: 10),
+          TextField(controller: phone, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'رقم الهاتف (اختياري)')),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('إلغاء')),
+          FilledButton(onPressed: () async {
+            if (name.text.trim().isEmpty || _shopId == null) return;
+            try {
+              final inserted = await ref.read(supabaseProvider).from('customers').insert({'shop_id': _shopId, 'name': name.text.trim(), 'phone': phone.text.trim().isEmpty ? null : phone.text.trim()}).select('id').single();
+              if (dialogContext.mounted) Navigator.pop(dialogContext, inserted['id'] as String);
+            } catch (error) {
+              if (dialogContext.mounted) ScaffoldMessenger.of(dialogContext).showSnackBar(SnackBar(content: Text('تعذر إضافة العميل: $error')));
+            }
+          }, child: const Text('حفظ')),
+        ],
+      )),
+    );
+    name.dispose();
+    phone.dispose();
+    if (createdCustomerId == null) return null;
+    await _loadProducts();
+    return createdCustomerId;
   }
 
   String _uuidV4() {
@@ -238,7 +353,7 @@ class _PosPageState extends ConsumerState<PosPage> {
                         child: Padding(
                           padding: const EdgeInsets.all(10),
                           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                            Expanded(child: Center(child: Icon(Icons.inventory_2, size: 32, color: Theme.of(context).colorScheme.primary))),
+                            Expanded(child: Center(child: product['image_url'] == null ? Icon(Icons.inventory_2, size: 32, color: Theme.of(context).colorScheme.primary) : Image.network('${product['image_url']}', fit: BoxFit.contain, errorBuilder: (_, __, ___) => Icon(Icons.inventory_2, size: 32, color: Theme.of(context).colorScheme.primary)))),
                             Text('${product['name']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.bold)),
                             Text(moneyScaled(_currency == 'USD'
                                 ? ((decimalToScaledInt(product['sale_price_yer']) * 1000000) + (_fxToYerScaled ~/ 2)) ~/ _fxToYerScaled
@@ -277,7 +392,7 @@ class _PosPageState extends ConsumerState<PosPage> {
           const Divider(),
           Row(children: [const Text('الإجمالي', style: TextStyle(fontWeight: FontWeight.bold)), const Spacer(), Text(moneyScaled(_totalScaled, currency: _currency), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18))]),
           const SizedBox(height: 8),
-          FilledButton.icon(onPressed: _saving || _cart.isEmpty ? null : _checkout, icon: _saving ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.check_circle_outline), label: const Text('إتمام البيع نقداً')),
+          FilledButton.icon(onPressed: _saving || _cart.isEmpty ? null : _checkout, icon: _saving ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.check_circle_outline), label: const Text('إتمام البيع / دفع أو آجل')),
         ]),
       );
 }

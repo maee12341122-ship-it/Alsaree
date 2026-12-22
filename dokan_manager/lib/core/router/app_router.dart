@@ -6,10 +6,15 @@ import 'auth_refresh_notifier.dart';
 import '../../features/auth/login_page.dart';
 import '../../features/auth/shop_setup_page.dart';
 import '../../features/dashboard/dashboard_page.dart';
+import '../../features/debts/debts_page.dart';
+import '../../features/expenses/expenses_page.dart';
+import '../../features/invoices/invoices_page.dart';
 import '../../features/products/products_page.dart';
+import '../../features/purchases/purchases_page.dart';
 import '../../features/pOS/pos_page.dart';
 import '../../features/scanner/barcode_scanner_page.dart';
 import '../../features/settings/settings_page.dart';
+import '../../features/operations/operations_page.dart';
 import '../widgets/app_shell.dart';
 
 final appRouterProvider = Provider<GoRouter>((ref) {
@@ -36,6 +41,11 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           GoRoute(path: '/pos', builder: (_, __) => const PosPage()),
           GoRoute(path: '/scanner', builder: (_, __) => const BarcodeScannerPage()),
           GoRoute(path: '/settings', builder: (_, __) => const SettingsPage()),
+          GoRoute(path: '/invoices', builder: (_, __) => const InvoicesPage()),
+          GoRoute(path: '/debts', builder: (_, __) => const DebtsPage()),
+          GoRoute(path: '/expenses', builder: (_, __) => const ExpensesPage()),
+          GoRoute(path: '/purchases', builder: (_, __) => const PurchasesPage()),
+          GoRoute(path: '/operations', builder: (_, __) => const OperationsPage()),
         ],
       ),
     ],
