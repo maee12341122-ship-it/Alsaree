@@ -423,7 +423,7 @@ class ProductsPage extends ConsumerWidget {
                                     )
                                   : (product?['image_url'] != null
                                       ? Image.network(
-                                          '${product['image_url']}',
+                                          '${product?['image_url']}',
                                           fit: BoxFit.cover,
                                           errorBuilder: (_, __, ___) =>
                                               const Icon(
@@ -606,7 +606,7 @@ class ProductsPage extends ConsumerWidget {
                             String productId;
 
                             if (editing) {
-                              productId = product!['id'] as String;
+                              productId = product['id'] as String;
 
                               await client.from('products').update({
                                 'name': name.text.trim(),
