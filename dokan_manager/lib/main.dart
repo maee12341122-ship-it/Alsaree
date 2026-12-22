@@ -10,15 +10,23 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
   const supabaseUrl = String.fromEnvironment('SUPABASE_URL');
+  // Supabase accepts both the legacy ANON key and the newer publishable key.
+  // Keep both names supported so local builds and CI use the same configuration.
   const supabaseAnonKey = String.fromEnvironment('SUPABASE_ANON_KEY');
-  if (supabaseUrl.isEmpty || supabaseAnonKey.isEmpty) {
+  const supabasePublishableKey =
+      String.fromEnvironment('SUPABASE_PUBLISHABLE_KEY');
+  final supabaseKey = supabaseAnonKey.isNotEmpty
+      ? supabaseAnonKey
+      : supabasePublishableKey;
+
+  if (supabaseUrl.isEmpty || supabaseKey.isEmpty) {
     runApp(const _ConfigurationErrorApp());
     return;
   }
 
   await Supabase.initialize(
     url: supabaseUrl,
-    anonKey: supabaseAnonKey,
+    anonKey: supabaseKey,
   );
 
   runApp(const ProviderScope(child: DokanManagerApp()));
@@ -67,8 +75,10 @@ class _ConfigurationErrorApp extends StatelessWidget {
                         style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
                     SizedBox(height: 8),
                     Text(
-                      'شغّل التطبيق باستخدام --dart-define=SUPABASE_URL=... '
-                      'و --dart-define=SUPABASE_ANON_KEY=... بعد إعداد مشروع Supabase.',
+                      'لم تصل إعدادات Supabase إلى نسخة التطبيق. أعد بناء APK مع '
+                      '--dart-define=SUPABASE_URL=... ومع أحد المفتاحين '
+                      'SUPABASE_ANON_KEY أو SUPABASE_PUBLISHABLE_KEY. '
+                      'وفي Codemagic تأكد من وجودهما في مجموعة supabase_config.',
                       textAlign: TextAlign.center,
                     ),
                   ],
