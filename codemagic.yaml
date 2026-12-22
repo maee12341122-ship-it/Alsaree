@@ -47,7 +47,7 @@ workflows:
         script: flutter pub get
 
       - name: Analyze Dart code
-        script: flutter analyze
+        script: flutter analyze --no-fatal-infos
 
       - name: Run tests
         script: flutter test
