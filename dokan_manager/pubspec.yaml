@@ -19,6 +19,11 @@ dependencies:
   mobile_scanner: ^7.5.1
   pdf: ^3.14.0
   printing: ^5.14.2
+  image_picker: ^1.2.0
+  barcode_widget: ^2.0.4
+  share_plus: ^10.1.4
+  cross_file: ^0.3.4+2
+  archive: ^3.6.1
 
 dev_dependencies:
   flutter_test:
@@ -27,3 +32,6 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/fonts/NotoNaskhArabic-Regular.ttf
+    - assets/fonts/NotoNaskhArabic-Bold.ttf
