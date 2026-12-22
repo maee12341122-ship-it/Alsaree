@@ -2,8 +2,7 @@ workflows:
   dokan_manager_android:
     name: Dokan Manager - Android APK
     max_build_duration: 60
-    # غيّرها إلى النوع المتاح في خطتك إذا استمر خطأ billing plan (مثلاً linux أو حسب قائمة Codemagic)
-    instance_type: linux_x2
+    instance_type: mac_mini_m2
     # The Flutter project is stored in the dokan_manager subfolder of the repo.
     working_directory: dokan_manager
 
