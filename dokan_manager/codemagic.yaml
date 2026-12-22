@@ -3,6 +3,8 @@ workflows:
     name: Dokan Manager - Android APK
     max_build_duration: 60
     instance_type: linux_x2
+    # The Flutter project is stored in the dokan_manager subfolder of the repo.
+    working_directory: dokan_manager
 
     environment:
       flutter: stable
@@ -32,8 +34,17 @@ workflows:
 
       - name: Validate Supabase build variables
         script: |
-          test -n "$SUPABASE_URL" || (echo "Missing SUPABASE_URL in supabase_config" && exit 1)
-          test -n "$SUPABASE_PUBLISHABLE_KEY" || (echo "Missing SUPABASE_PUBLISHABLE_KEY in supabase_config" && exit 1)
+          set -eu
+          : "${SUPABASE_URL:?Missing SUPABASE_URL in the supabase_config group}"
+          SUPABASE_KEY="${SUPABASE_ANON_KEY:-${SUPABASE_PUBLISHABLE_KEY:-}}"
+          if [ -z "$SUPABASE_KEY" ]; then
+            echo "Missing SUPABASE_ANON_KEY or SUPABASE_PUBLISHABLE_KEY in the supabase_config group"
+            exit 1
+          fi
+          case "$SUPABASE_URL" in
+            https://*|http://*) ;;
+            *) echo "SUPABASE_URL must start with https:// or http://"; exit 1 ;;
+          esac
 
       - name: Install Flutter dependencies
         script: flutter pub get
@@ -46,9 +57,12 @@ workflows:
 
       - name: Build release APK
         script: |
+          set -eu
+          SUPABASE_KEY="${SUPABASE_ANON_KEY:-${SUPABASE_PUBLISHABLE_KEY:-}}"
           flutter build apk --release \
             --dart-define=SUPABASE_URL="$SUPABASE_URL" \
-            --dart-define=SUPABASE_ANON_KEY="$SUPABASE_PUBLISHABLE_KEY"
+            --dart-define=SUPABASE_ANON_KEY="$SUPABASE_KEY" \
+            --dart-define=SUPABASE_PUBLISHABLE_KEY="$SUPABASE_KEY"
 
     artifacts:
       - build/app/outputs/flutter-apk/app-release.apk
