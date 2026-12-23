@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 
 import '../../core/config/supabase_providers.dart';
 
@@ -50,8 +49,28 @@ class SettingsPage extends ConsumerWidget {
           const SizedBox(height: 12),
           OutlinedButton.icon(
             onPressed: () async {
-              await ref.read(supabaseProvider).auth.signOut();
-              if (context.mounted) context.go('/login');
+              final confirmed = await showDialog<bool>(
+                context: context,
+                builder: (dialogContext) => AlertDialog(
+                  icon: const Icon(Icons.logout_rounded),
+                  title: const Text('تأكيد تسجيل الخروج'),
+                  content: const Text('هل تريد تسجيل الخروج من حسابك؟ ستحتاج إلى تسجيل الدخول مرة أخرى للوصول إلى بيانات المحل.'),
+                  actions: [
+                    TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('إلغاء')),
+                    FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('تسجيل الخروج')),
+                  ],
+                ),
+              );
+              if (confirmed != true || !context.mounted) return;
+              try {
+                await ref.read(supabaseProvider).auth.signOut();
+              } catch (error) {
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text('تعذر تسجيل الخروج: $error')),
+                  );
+                }
+              }
             },
             icon: const Icon(Icons.logout),
             label: const Text('تسجيل الخروج'),
