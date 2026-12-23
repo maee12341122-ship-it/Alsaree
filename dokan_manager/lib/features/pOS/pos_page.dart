@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/config/supabase_providers.dart';
+import '../../core/offline/offline_cache_service.dart';
 import '../../core/realtime/shop_realtime_provider.dart';
 import '../../core/utils/formatters.dart';
 
@@ -45,11 +46,16 @@ class _PosPageState extends ConsumerState<PosPage> {
       final shop = await ref.read(activeShopProvider.future);
       _shopId = shop['id'] as String;
       final client = ref.read(supabaseProvider);
+      final cache = OfflineCacheService();
       final products = await client.from('products').select().eq('shop_id', _shopId!).eq('is_archived', false).order('name');
       final balances = await client.from('inventory_balances').select('product_id,on_hand').eq('shop_id', _shopId!);
       final customers = await client.from('customers').select('id,name,phone').eq('shop_id', _shopId!).order('name');
       final barcodes = await client.from('product_barcodes').select('product_id,barcode').eq('shop_id', _shopId!);
       final images = await client.from('product_images').select('product_id,storage_path,is_primary').eq('shop_id', _shopId!).order('is_primary', ascending: false);
+      await cache.saveRows(_shopId!, 'products', products.map((e) => Map<String, dynamic>.from(e)).toList());
+      await cache.saveRows(_shopId!, 'balances', balances.map((e) => Map<String, dynamic>.from(e)).toList());
+      await cache.saveRows(_shopId!, 'customers', customers.map((e) => Map<String, dynamic>.from(e)).toList());
+      await cache.saveRows(_shopId!, 'barcodes', barcodes.map((e) => Map<String, dynamic>.from(e)).toList());
       final qtyById = {for (final row in balances) row['product_id'] as String: (row['on_hand'] as num).toInt()};
       final barcodeById = <String, String>{};
       for (final row in barcodes) { barcodeById.putIfAbsent(row['product_id'] as String, () => row['barcode'] as String); }
@@ -68,7 +74,37 @@ class _PosPageState extends ConsumerState<PosPage> {
         return item;
       }).toList();
     } catch (error) {
-      _message('تعذر تحميل المنتجات: $error');
+      // Use the last successfully downloaded shop snapshot when offline.
+      if (_shopId != null) {
+        final cache = OfflineCacheService();
+        final cachedProducts = await cache.readRows(_shopId!, 'products');
+        final cachedBalances = await cache.readRows(_shopId!, 'balances');
+        final cachedCustomers = await cache.readRows(_shopId!, 'customers');
+        final cachedBarcodes = await cache.readRows(_shopId!, 'barcodes');
+        if (cachedProducts != null && cachedBalances != null &&
+            cachedCustomers != null && cachedBarcodes != null) {
+          final qtyById = {
+            for (final row in cachedBalances)
+              row['product_id'] as String: (row['on_hand'] as num).toInt()
+          };
+          final barcodeById = {
+            for (final row in cachedBarcodes)
+              row['product_id'] as String: row['barcode'] as String
+          };
+          _customers = cachedCustomers;
+          _products = cachedProducts.where((row) => row['is_archived'] != true).map((row) {
+            final item = Map<String, dynamic>.from(row);
+            item['available_qty'] = qtyById[item['id']] ?? 0;
+            item['barcode'] = barcodeById[item['id']];
+            return item;
+          }).toList();
+          _message('أنت غير متصل. عُرضت آخر نسخة محفوظة من المنتجات؛ البيع غير متاح دون اتصال في هذه النسخة.');
+        } else {
+          _message('تعذر الاتصال ولا توجد بيانات محفوظة لهذا المحل بعد: $error');
+        }
+      } else {
+        _message('تعذر تحميل المنتجات: $error');
+      }
     } finally {
       if (mounted) setState(() => _loading = false);
     }
