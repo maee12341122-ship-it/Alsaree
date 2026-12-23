@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'core/router/app_router.dart';
+import 'core/offline/offline_sync_service.dart';
 import 'core/theme/app_theme.dart';
 
 Future<void> main() async {
@@ -29,6 +30,7 @@ Future<void> main() async {
     anonKey: supabaseKey,
   );
 
+  OfflineSyncService.instance.start(Supabase.instance.client);
   runApp(const ProviderScope(child: DokanManagerApp()));
 }
 

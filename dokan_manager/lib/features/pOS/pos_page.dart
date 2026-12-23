@@ -5,7 +5,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/config/supabase_providers.dart';
-import '../../core/offline/offline_cache_service.dart';
+import '../../core/offline/local_cache.dart';
+import '../../core/offline/offline_sync_service.dart';
 import '../../core/realtime/shop_realtime_provider.dart';
 import '../../core/utils/formatters.dart';
 
@@ -41,21 +42,18 @@ class _PosPageState extends ConsumerState<PosPage> {
   }
 
   Future<void> _loadProducts() async {
-    setState(() => _loading = true);
+    if (mounted) setState(() => _loading = true);
     try {
       final shop = await ref.read(activeShopProvider.future);
       _shopId = shop['id'] as String;
       final client = ref.read(supabaseProvider);
-      final cache = OfflineCacheService();
       final products = await client.from('products').select().eq('shop_id', _shopId!).eq('is_archived', false).order('name');
       final balances = await client.from('inventory_balances').select('product_id,on_hand').eq('shop_id', _shopId!);
       final customers = await client.from('customers').select('id,name,phone').eq('shop_id', _shopId!).order('name');
+      final settings = await client.from('app_settings').select('exchange_rate_yer_per_usd').eq('shop_id', _shopId!).maybeSingle();
+      final onlineFx = decimalToScaledInt(settings?['exchange_rate_yer_per_usd'], scale: 1000000);
       final barcodes = await client.from('product_barcodes').select('product_id,barcode').eq('shop_id', _shopId!);
       final images = await client.from('product_images').select('product_id,storage_path,is_primary').eq('shop_id', _shopId!).order('is_primary', ascending: false);
-      await cache.saveRows(_shopId!, 'products', products.map((e) => Map<String, dynamic>.from(e)).toList());
-      await cache.saveRows(_shopId!, 'balances', balances.map((e) => Map<String, dynamic>.from(e)).toList());
-      await cache.saveRows(_shopId!, 'customers', customers.map((e) => Map<String, dynamic>.from(e)).toList());
-      await cache.saveRows(_shopId!, 'barcodes', barcodes.map((e) => Map<String, dynamic>.from(e)).toList());
       final qtyById = {for (final row in balances) row['product_id'] as String: (row['on_hand'] as num).toInt()};
       final barcodeById = <String, String>{};
       for (final row in barcodes) { barcodeById.putIfAbsent(row['product_id'] as String, () => row['barcode'] as String); }
@@ -73,40 +71,104 @@ class _PosPageState extends ConsumerState<PosPage> {
         item['image_url'] = imageById[item['id']];
         return item;
       }).toList();
+      await LocalCache.instance.saveProducts(_shopId!, _products);
+      await LocalCache.instance.saveNamed(_shopId!, 'pos_customers', _customers);
+      if (onlineFx > 0) await LocalCache.instance.saveNamed(_shopId!, 'pos_fx_scaled', onlineFx);
+      await _applyQueuedStock();
     } catch (error) {
-      // Use the last successfully downloaded shop snapshot when offline.
+      if (_shopId == null) {
+        try { final shop = await ref.read(activeShopProvider.future); _shopId = shop['id'] as String; } catch (_) {}
+      }
       if (_shopId != null) {
-        final cache = OfflineCacheService();
-        final cachedProducts = await cache.readRows(_shopId!, 'products');
-        final cachedBalances = await cache.readRows(_shopId!, 'balances');
-        final cachedCustomers = await cache.readRows(_shopId!, 'customers');
-        final cachedBarcodes = await cache.readRows(_shopId!, 'barcodes');
-        if (cachedProducts != null && cachedBalances != null &&
-            cachedCustomers != null && cachedBarcodes != null) {
-          final qtyById = {
-            for (final row in cachedBalances)
-              row['product_id'] as String: (row['on_hand'] as num).toInt()
-          };
-          final barcodeById = {
-            for (final row in cachedBarcodes)
-              row['product_id'] as String: row['barcode'] as String
-          };
-          _customers = cachedCustomers;
-          _products = cachedProducts.where((row) => row['is_archived'] != true).map((row) {
-            final item = Map<String, dynamic>.from(row);
-            item['available_qty'] = qtyById[item['id']] ?? 0;
-            item['barcode'] = barcodeById[item['id']];
-            return item;
-          }).toList();
-          _message('أنت غير متصل. عُرضت آخر نسخة محفوظة من المنتجات؛ البيع غير متاح دون اتصال في هذه النسخة.');
+        final cached = await LocalCache.instance.readProducts(_shopId!);
+        final customers = await LocalCache.instance.readNamed(_shopId!, 'pos_customers');
+        if (cached != null) {
+          _products = cached;
+          for (final product in _products) {
+            if (product['available_qty'] == null) {
+              final balance = product['balance'];
+              product['available_qty'] = balance is Map ? ((balance['on_hand'] as num?)?.toInt() ?? 0) : 0;
+            }
+          }
+          _customers = customers is List ? customers.map((e) => Map<String, dynamic>.from(e as Map)).toList() : [];
+          await _applyQueuedStock();
+          _message('تعمل الآن دون إنترنت. سيتم إرسال الفواتير عند عودة الاتصال.');
         } else {
-          _message('تعذر الاتصال ولا توجد بيانات محفوظة لهذا المحل بعد: $error');
+          _message('لا توجد بيانات منتجات محفوظة للعمل دون إنترنت: $error');
         }
       } else {
-        _message('تعذر تحميل المنتجات: $error');
+        _message('تعذر تحديد المحل: $error');
       }
     } finally {
       if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _showOutbox() async {
+    if (_shopId == null) return;
+    final entries = (await LocalCache.instance.outbox())
+        .where((e) => e['shop_id'] == _shopId)
+        .toList()
+      ..sort((a, b) => '${b['created_at']}'.compareTo('${a['created_at']}'));
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: AlertDialog(
+          title: const Text('الفواتير المحلية والمزامنة'),
+          content: SizedBox(
+            width: 420,
+            child: entries.isEmpty
+                ? const Text('لا توجد عمليات معلقة أو تعارضات.')
+                : ListView.separated(
+                    shrinkWrap: true,
+                    itemCount: entries.length,
+                    separatorBuilder: (_, __) => const Divider(),
+                    itemBuilder: (context, index) {
+                      final entry = entries[index];
+                      final conflict = entry['status'] == 'conflict';
+                      final isSale = entry['type'] == 'sale';
+                      return ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: Icon(conflict ? Icons.error_outline : Icons.cloud_upload_outlined,
+                            color: conflict ? Colors.red : Colors.orange),
+                        title: Text(isSale ? 'فاتورة بيع' : 'فاتورة مشتريات'),
+                        subtitle: Text(conflict
+                            ? 'تعارض: ${entry['last_error'] ?? 'تحتاج مراجعة'}'
+                            : 'بانتظار المزامنة • ${entry['created_at']}'),
+                      );
+                    },
+                  ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('إغلاق')),
+            FilledButton(onPressed: () async {
+              await OfflineSyncService.instance.sync();
+              if (dialogContext.mounted) Navigator.pop(dialogContext);
+              await _loadProducts();
+            }, child: const Text('مزامنة الآن')),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _applyQueuedStock() async {
+    if (_shopId == null) return;
+    final queue = await LocalCache.instance.outbox();
+    for (final entry in queue.where((e) => e['shop_id'] == _shopId && e['status'] == 'pending')) {
+      final params = Map<String, dynamic>.from(entry['params'] as Map);
+      final items = (params['p_items'] as List? ?? []);
+      for (final raw in items) {
+        final item = Map<String, dynamic>.from(raw as Map);
+        Map<String, dynamic>? product;
+        for (final candidate in _products) { if (candidate['id'] == item['product_id']) { product = candidate; break; } }
+        if (product == null) continue;
+        final qty = (item['quantity'] as num).toInt();
+        final current = (product['available_qty'] as num? ?? 0).toInt();
+        product['available_qty'] = entry['type'] == 'sale' ? current - qty : current + qty;
+      }
     }
   }
 
@@ -224,27 +286,40 @@ class _PosPageState extends ConsumerState<PosPage> {
     }
     setState(() => _saving = true);
     try {
-      final result = await ref.read(supabaseProvider).rpc('create_sale', params: {
+      final params = <String, dynamic>{
         'p_shop_id': _shopId,
         'p_customer_id': customerId,
         'p_currency': _currency,
         'p_fx_to_yer': scaledIntToDecimal(_fxToYerScaled, scale: 1000000),
         'p_discount_amount': 0,
-        'p_items': _cart.values.map((line) => {'product_id': line.productId, 'quantity': line.quantity}).toList(),
+        'p_items': _cart.values.map((line) => {'product_id': line.productId, 'quantity': line.quantity, 'unit_price': scaledIntToDecimal(line.unitPriceScaled)}).toList(),
         'p_payments': paid > 0 ? [{'amount': paid, 'method': methodValue}] : [],
         'p_idempotency_key': _pendingCheckoutKey,
+      };
+      final queueId = _pendingCheckoutKey!;
+      await LocalCache.instance.enqueue({
+        'id': queueId, 'type': 'sale', 'shop_id': _shopId,
+        'created_at': DateTime.now().toIso8601String(), 'status': 'pending',
+        'params': params,
+        'local_summary': {'total': total, 'currency': _currency, 'items': params['p_items']},
       });
+      await OfflineSyncService.instance.sync();
+      Map<String, dynamic>? remaining;
+      for (final entry in await LocalCache.instance.outbox()) { if (entry['id'] == queueId) { remaining = entry; break; } }
       _pendingCheckoutKey = null;
       _pendingCheckoutFingerprint = null;
-      final invoiceNumber = result['invoice_number'] ?? '';
-      final balanceDue = result['balance_due'] ?? 0;
-      _message('تم تسجيل الفاتورة $invoiceNumber. المتبقي: $balanceDue $_currency');
       setState(_cart.clear);
       await _loadProducts();
-      if (mounted) context.go('/invoices');
+      if (remaining == null) {
+        _message('تمت مزامنة فاتورة البيع بنجاح.');
+        if (mounted) context.go('/invoices');
+      } else if (remaining['status'] == 'conflict') {
+        _message('حُفظت الفاتورة محلياً لكن رفضها الخادم: ${remaining['last_error']}. راجع التعارض قبل إعادة المحاولة.');
+      } else {
+        _message('تم حفظ فاتورة البيع على الجهاز. ستتم مزامنتها تلقائياً عند عودة الإنترنت.');
+      }
     } catch (error) {
-      _message('لم يتم اعتماد البيع: $error');
-      await _loadProducts();
+      _message('تعذر حفظ الفاتورة محلياً: $error');
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -326,7 +401,16 @@ class _PosPageState extends ConsumerState<PosPage> {
         }
         setState(() { _currency = 'USD'; _fxToYerScaled = exchange; _cart.clear(); });
       } catch (error) {
-        _message('تعذر قراءة سعر الصرف المعتمد: $error');
+        if (_shopId != null) {
+          final cachedFx = await LocalCache.instance.readNamed(_shopId!, 'pos_fx_scaled');
+          final value = (cachedFx as num?)?.toInt() ?? 0;
+          if (value > 0) {
+            setState(() { _currency = 'USD'; _fxToYerScaled = value; _cart.clear(); });
+            _message('تستخدم سعر الصرف المحفوظ سابقاً؛ راجع السعر عند عودة الإنترنت.');
+            return;
+          }
+        }
+        _message('لا يوجد سعر صرف محفوظ للعمل دون إنترنت: $error');
       }
     } else {
       setState(() { _currency = 'YER'; _fxToYerScaled = 1000000; _cart.clear(); });
@@ -347,6 +431,7 @@ class _PosPageState extends ConsumerState<PosPage> {
             actions: [
               TextButton.icon(onPressed: _chooseCurrency, icon: const Icon(Icons.currency_exchange), label: Text(_currency)),
               IconButton(tooltip: 'مسح باركود', onPressed: () => context.push('/scanner'), icon: const Icon(Icons.qr_code_scanner)),
+              IconButton(tooltip: 'الفواتير المحلية والمزامنة', onPressed: _showOutbox, icon: const Icon(Icons.sync)),
               IconButton(tooltip: 'تحديث', onPressed: _loadProducts, icon: const Icon(Icons.refresh)),
             ],
           ),

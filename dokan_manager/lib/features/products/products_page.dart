@@ -9,6 +9,7 @@ import 'package:barcode_widget/barcode_widget.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../core/config/supabase_providers.dart';
+import '../../core/offline/local_cache.dart';
 import '../../core/realtime/shop_realtime_provider.dart';
 import '../../core/utils/formatters.dart';
 
@@ -16,69 +17,34 @@ final productsProvider =
     FutureProvider.autoDispose.family<List<Map<String, dynamic>>, String>(
   (ref, shopId) async {
     final client = ref.watch(supabaseProvider);
-
-    final products = await client
-        .from('products')
-        .select()
-        .eq('shop_id', shopId)
-        .eq('is_archived', false)
-        .order('name');
-
-    final balances = await client
-        .from('inventory_balances')
-        .select(
-          'product_id,on_hand,damaged_qty,inspection_qty,low_stock_threshold',
-        )
-        .eq('shop_id', shopId);
-
-    final images = await client
-        .from('product_images')
-        .select('product_id,storage_path,is_primary')
-        .eq('shop_id', shopId)
-        .order('is_primary', ascending: false)
-        .order('sort_order');
-
-    final barcodes = await client
-        .from('product_barcodes')
-        .select('product_id,barcode')
-        .eq('shop_id', shopId);
-
-    final byId = {
-      for (final row in balances) row['product_id'] as String: row,
-    };
-
-    final imageById = <String, String>{};
-
-    for (final row in images) {
-      final id = row['product_id'] as String;
-
-      if (imageById.containsKey(id)) continue;
-
-      try {
-        imageById[id] = await client.storage
-            .from('shop-assets')
-            .createSignedUrl(row['storage_path'] as String, 3600);
-      } catch (_) {
-        // A missing or expired image should never block the product list.
+    try {
+      final products = await client.from('products').select().eq('shop_id', shopId).eq('is_archived', false).order('name');
+      final balances = await client.from('inventory_balances').select('product_id,on_hand,damaged_qty,inspection_qty,low_stock_threshold').eq('shop_id', shopId);
+      final images = await client.from('product_images').select('product_id,storage_path,is_primary').eq('shop_id', shopId).order('is_primary', ascending: false).order('sort_order');
+      final barcodes = await client.from('product_barcodes').select('product_id,barcode').eq('shop_id', shopId);
+      final byId = {for (final row in balances) row['product_id'] as String: row};
+      final imageById = <String, String>{};
+      for (final row in images) {
+        final id = row['product_id'] as String;
+        if (imageById.containsKey(id)) continue;
+        try { imageById[id] = await client.storage.from('shop-assets').createSignedUrl(row['storage_path'] as String, 3600); } catch (_) {}
       }
+      final barcodeById = <String, String>{};
+      for (final row in barcodes) { barcodeById.putIfAbsent(row['product_id'] as String, () => row['barcode'] as String); }
+      final result = products.map((row) {
+        final item = Map<String, dynamic>.from(row);
+        item['balance'] = byId[item['id']] ?? <String, dynamic>{};
+        item['image_url'] = imageById[item['id']];
+        item['barcode'] = barcodeById[item['id']];
+        return item;
+      }).toList();
+      await LocalCache.instance.saveProducts(shopId, result);
+      return result;
+    } catch (_) {
+      final cached = await LocalCache.instance.readProducts(shopId);
+      if (cached != null) return cached;
+      rethrow;
     }
-
-    final barcodeById = <String, String>{};
-
-    for (final row in barcodes) {
-      barcodeById.putIfAbsent(
-        row['product_id'] as String,
-        () => row['barcode'] as String,
-      );
-    }
-
-    return products.map((row) {
-      final item = Map<String, dynamic>.from(row);
-      item['balance'] = byId[item['id']] ?? <String, dynamic>{};
-      item['image_url'] = imageById[item['id']];
-      item['barcode'] = barcodeById[item['id']];
-      return item;
-    }).toList();
   },
 );
 

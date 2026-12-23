@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/config/supabase_providers.dart';
+import '../../core/offline/local_cache.dart';
+import '../../core/offline/offline_sync_service.dart';
 import '../../core/utils/uuid.dart';
 import '../../core/utils/report_export_service.dart';
 
@@ -35,18 +37,44 @@ class _PurchasesPageState extends ConsumerState<PurchasesPage> {
       try {
         final rows = await client.from('suppliers').select('id,name,phone').eq('shop_id', _shopId!).order('name');
         suppliers = rows.map((row) => Map<String, dynamic>.from(row)).toList();
-      } catch (_) {
-        // Cashiers without supplier-management permission may still record a purchase without a supplier.
+      } catch (_) {}
+      _products = products.map((row) => Map<String, dynamic>.from(row)).toList();
+      _purchases = purchases.map((row) => Map<String, dynamic>.from(row)).toList();
+      await LocalCache.instance.saveNamed(_shopId!, 'purchase_history', _purchases);
+      final queued = await LocalCache.instance.outbox();
+      for (final entry in queued.where((e) => e['shop_id'] == _shopId && e['type'] == 'purchase')) {
+        final summary = Map<String, dynamic>.from(entry['local_summary'] as Map? ?? {});
+        _purchases.insert(0, {'invoice_number': 'محلي-${entry['id'].toString().substring(0, 8)}', 'created_at': entry['created_at'], 'total_amount': ((summary['quantity'] as num? ?? 0) * (summary['unit_cost'] as num? ?? 0)), 'paid_amount': summary['paid'] ?? 0, 'balance_due': '-', 'currency': summary['currency'] ?? 'YER', 'status': entry['status']});
       }
-      if (mounted) setState(() {
-        _products = products.map((row) => Map<String, dynamic>.from(row)).toList();
-        _purchases = purchases.map((row) => Map<String, dynamic>.from(row)).toList();
-        _suppliers = suppliers;
-        _exchangeRate = (settings?['exchange_rate_yer_per_usd'] as num?)?.toDouble() ?? 0;
-        _error = null;
-      });
+      _suppliers = suppliers;
+      _exchangeRate = (settings?['exchange_rate_yer_per_usd'] as num?)?.toDouble() ?? 0;
+      await LocalCache.instance.saveNamed(_shopId!, 'purchase_products', _products);
+      await LocalCache.instance.saveNamed(_shopId!, 'purchase_suppliers', _suppliers);
+      await LocalCache.instance.saveNamed(_shopId!, 'purchase_fx', _exchangeRate);
+      if (mounted) setState(() => _error = null);
     } catch (error) {
-      if (mounted) setState(() => _error = '$error');
+      if (_shopId == null) {
+        try { final shop = await ref.read(activeShopProvider.future); _shopId = shop['id'] as String; } catch (_) {}
+      }
+      if (_shopId != null) {
+        final products = await LocalCache.instance.readNamed(_shopId!, 'purchase_products');
+        final suppliers = await LocalCache.instance.readNamed(_shopId!, 'purchase_suppliers');
+        final purchases = await LocalCache.instance.readNamed(_shopId!, 'purchase_history');
+        final fx = await LocalCache.instance.readNamed(_shopId!, 'purchase_fx');
+        if (products is List) {
+          _products = products.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+          _suppliers = suppliers is List ? suppliers.map((e) => Map<String, dynamic>.from(e as Map)).toList() : [];
+          _purchases = purchases is List ? purchases.map((e) => Map<String, dynamic>.from(e as Map)).toList() : [];
+          _exchangeRate = (fx as num?)?.toDouble() ?? 0;
+          final queued = await LocalCache.instance.outbox();
+          for (final entry in queued.where((e) => e['shop_id'] == _shopId && e['type'] == 'purchase')) {
+            _purchases.insert(0, {'invoice_number': 'محلي-${entry['id'].toString().substring(0, 8)}', 'created_at': entry['created_at'], 'total_amount': 'بانتظار المزامنة', 'paid_amount': '-', 'balance_due': '-', 'currency': (entry['params'] as Map)['p_currency'], 'status': entry['status']});
+          }
+          if (mounted) setState(() => _error = null);
+        } else if (mounted) {
+          setState(() => _error = 'لا توجد بيانات مشتريات ومنتجات محفوظة لهذا الجهاز. اتصل بالإنترنت مرة واحدة لتهيئة البيانات. ($error)');
+        }
+      } else if (mounted) setState(() => _error = '$error');
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -161,7 +189,8 @@ class _PurchasesPageState extends ConsumerState<PurchasesPage> {
           return;
         }
         try {
-          await ref.read(supabaseProvider).rpc('receive_purchase_with_batch', params: {
+          final operationId = uuidV4();
+          final params = <String, dynamic>{
             'p_shop_id': _shopId,
             'p_supplier_id': supplierId,
             'p_supplier_invoice_number': supplierInvoice.text.trim().isEmpty ? null : supplierInvoice.text.trim(),
@@ -169,14 +198,21 @@ class _PurchasesPageState extends ConsumerState<PurchasesPage> {
             'p_fx_to_yer': currency == 'YER' ? 1 : _exchangeRate,
             'p_items': [{'product_id': productId, 'quantity': qty, 'unit_cost': cost}],
             'p_paid_amount': paidValue,
-            'p_idempotency_key': uuidV4(),
+            'p_idempotency_key': operationId,
             'p_manufactured_on': manufacturedOn == null ? null : _dateText(manufacturedOn!),
             'p_expires_on': expiresOn == null ? null : _dateText(expiresOn!),
             'p_batch_number': batch.text.trim().isEmpty ? null : batch.text.trim(),
+          };
+          await LocalCache.instance.enqueue({
+            'id': operationId, 'type': 'purchase', 'shop_id': _shopId,
+            'created_at': DateTime.now().toIso8601String(), 'status': 'pending',
+            'params': params,
+            'local_summary': {'product_id': productId, 'quantity': qty, 'unit_cost': cost, 'paid': paidValue, 'currency': currency},
           });
+          await OfflineSyncService.instance.sync();
           if (dialogContext.mounted) Navigator.pop(dialogContext, true);
         } catch (error) {
-          if (dialogContext.mounted) ScaffoldMessenger.of(dialogContext).showSnackBar(SnackBar(content: Text('تعذر تسجيل المشتريات: $error')));
+          if (dialogContext.mounted) ScaffoldMessenger.of(dialogContext).showSnackBar(SnackBar(content: Text('تعذر حفظ المشتريات محلياً: $error')));
         }
       }, child: const Text('اعتماد استلام المخزون'))],
     ))));
