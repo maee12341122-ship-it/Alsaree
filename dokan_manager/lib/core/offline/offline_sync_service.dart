@@ -46,6 +46,12 @@ class OfflineSyncService {
             await client.rpc('receive_purchase_with_batch', params: params);
           } else if (item['type'] == 'cash_movement') {
             await client.rpc('record_cash_movement', params: params);
+          } else if (item['type'] == 'return') {
+            await client.rpc('process_return', params: params);
+          } else if (item['type'] == 'debt_payment') {
+            await client.rpc('collect_customer_payment', params: params);
+          } else if (item['type'] == 'expense_payment') {
+            await client.rpc('pay_expense', params: params);
           } else {
             await LocalCache.instance.updateOutbox('${item['id']}', {
               'status': 'conflict', 'last_error': 'نوع عملية غير معروف',
