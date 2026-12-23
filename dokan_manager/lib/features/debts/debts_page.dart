@@ -4,6 +4,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/config/supabase_providers.dart';
 import '../../core/utils/uuid.dart';
 import '../../core/utils/report_export_service.dart';
+import '../../core/offline/local_cache.dart';
+import '../../core/offline/offline_sync_service.dart';
 
 class DebtsPage extends ConsumerStatefulWidget {
   const DebtsPage({super.key});
@@ -94,16 +96,26 @@ class _DebtsPageState extends ConsumerState<DebtsPage> {
               return;
             }
             try {
-              await ref.read(supabaseProvider).rpc('collect_customer_payment', params: {
+              final key = uuidV4();
+              final params = <String, dynamic>{
                 'p_shop_id': _shopId,
                 'p_customer_id': customerId,
                 'p_sale_id': sale['id'],
                 'p_amount': value,
                 'p_currency': sale['currency'],
                 'p_method': method,
-                'p_idempotency_key': uuidV4(),
+                'p_idempotency_key': key,
+              };
+              await LocalCache.instance.enqueue({
+                'id': key, 'type': 'debt_payment', 'shop_id': _shopId,
+                'status': 'pending', 'created_at': DateTime.now().toIso8601String(),
+                'params': params,
+                'local_summary': {'sale_id': sale['id'], 'amount': value, 'currency': sale['currency']},
               });
+              await OfflineSyncService.instance.sync();
+              final remaining = (await LocalCache.instance.outbox()).where((e) => e['id'] == key).toList();
               if (dialogContext.mounted) Navigator.pop(dialogContext, true);
+              if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(remaining.isEmpty ? 'تمت مزامنة التحصيل بنجاح' : remaining.first['status'] == 'conflict' ? 'حُفظ التحصيل محلياً ويوجد تعارض: ${remaining.first['last_error']}' : 'حُفظ التحصيل محلياً وسيُزامن عند عودة الإنترنت')));
             } catch (error) {
               if (dialogContext.mounted) ScaffoldMessenger.of(dialogContext).showSnackBar(SnackBar(content: Text('تعذر تسجيل التحصيل: $error')));
             }

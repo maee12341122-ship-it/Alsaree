@@ -149,12 +149,21 @@ class _OperationsPageState extends ConsumerState<OperationsPage> with SingleTick
           if (quantity > 0) items.add({'sale_item_id': item['id'], 'quantity': quantity, 'item_condition': conditions[item['id']]});
         }
         if (items.isEmpty || reason.text.trim().isEmpty) throw Exception('أدخل السبب وكمية مرتجعة واحدة على الأقل');
-        await ref.read(supabaseProvider).rpc('process_return', params: {
+        final key = uuidV4();
+        final params = <String, dynamic>{
           'p_shop_id': _shopId, 'p_sale_id': sale['id'], 'p_reason': reason.text.trim(),
           'p_items': items, 'p_refund_amount': double.parse(refund.text),
-          'p_refund_method': method, 'p_idempotency_key': uuidV4(),
+          'p_refund_method': method, 'p_idempotency_key': key,
+        };
+        await LocalCache.instance.enqueue({
+          'id': key, 'type': 'return', 'shop_id': _shopId,
+          'status': 'pending', 'created_at': DateTime.now().toIso8601String(),
+          'params': params,
+          'local_summary': {'sale_id': sale['id'], 'items': items, 'refund_amount': params['p_refund_amount']},
         });
-        _message('تم اعتماد المرتجع وتحديث المخزون/رصيد العميل');
+        await OfflineSyncService.instance.sync();
+        final remaining = (await LocalCache.instance.outbox()).where((e) => e['id'] == key).toList();
+        _message(remaining.isEmpty ? 'تمت مزامنة المرتجع بنجاح' : remaining.first['status'] == 'conflict' ? 'حُفظ المرتجع محلياً ويوجد تعارض: ${remaining.first['last_error']}' : 'حُفظ المرتجع محلياً وسيُزامن عند عودة الإنترنت');
         _load();
       } catch (e) { _message('تعذر اعتماد المرتجع: $e'); }
     }

@@ -4,6 +4,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/config/supabase_providers.dart';
 import '../../core/utils/uuid.dart';
 import '../../core/utils/report_export_service.dart';
+import '../../core/offline/local_cache.dart';
+import '../../core/offline/offline_sync_service.dart';
 
 class ExpensesPage extends ConsumerStatefulWidget {
   const ExpensesPage({super.key});
@@ -137,14 +139,24 @@ class _ExpensesPageState extends ConsumerState<ExpensesPage> {
             return;
           }
           try {
-            await ref.read(supabaseProvider).rpc('pay_expense', params: {
+            final key = uuidV4();
+            final params = <String, dynamic>{
               'p_shop_id': _shopId,
               'p_expense_id': expense['id'],
               'p_amount': value,
               'p_method': method,
-              'p_idempotency_key': uuidV4(),
+              'p_idempotency_key': key,
+            };
+            await LocalCache.instance.enqueue({
+              'id': key, 'type': 'expense_payment', 'shop_id': _shopId,
+              'status': 'pending', 'created_at': DateTime.now().toIso8601String(),
+              'params': params,
+              'local_summary': {'expense_id': expense['id'], 'amount': value},
             });
+            await OfflineSyncService.instance.sync();
+            final remaining = (await LocalCache.instance.outbox()).where((e) => e['id'] == key).toList();
             if (dialogContext.mounted) Navigator.pop(dialogContext, true);
+            if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(remaining.isEmpty ? 'تمت مزامنة دفعة المصروف' : remaining.first['status'] == 'conflict' ? 'حُفظت الدفعة محلياً ويوجد تعارض: ${remaining.first['last_error']}' : 'حُفظت دفعة المصروف محلياً وستُزامن عند عودة الإنترنت')));
           } catch (error) {
             if (dialogContext.mounted) ScaffoldMessenger.of(dialogContext).showSnackBar(SnackBar(content: Text('تعذر اعتماد الدفعة: $error')));
           }
