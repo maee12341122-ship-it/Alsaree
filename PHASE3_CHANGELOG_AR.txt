@@ -1,0 +1,11 @@
+Dokan Manager - Phase 3
+
+- Added outbox replay support for process_return.
+- Added outbox replay support for collect_customer_payment.
+- Added outbox replay support for pay_expense.
+- Return, debt collection and expense payment screens now persist an outbox record before sync.
+- Reuse a stable UUID idempotency key across retries.
+- Keep server-rejected operations as conflict entries.
+- No new SQL migration required; the existing RPCs already accept idempotency keys and the expense_payments table has a unique (shop_id,idempotency_key) constraint.
+
+See dokan_manager/OFFLINE_PHASE3_README_AR.txt for Arabic setup and limitations.

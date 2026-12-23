@@ -1,0 +1,19 @@
+إصلاح بناء Android لمشروع Dokan Manager
+========================================
+
+الملف المعدل:
+dokan_manager/android/app/build.gradle.kts
+
+ما تم إصلاحه:
+1) تحويل أوامر Gradle من صياغة Groovy غير الصالحة إلى Kotlin DSL الصحيحة.
+2) توحيد namespace و applicationId إلى com.dokan.manager ليتطابقا مع MainActivity.kt.
+3) الإبقاء على Java 17 و minSdk 23 وإعدادات Flutter الحالية.
+4) إزالة مهمة نسخ APK المخصصة غير الضرورية؛ Flutter/Codemagic يخرجان APK في المسار القياسي:
+   build/app/outputs/flutter-apk/app-release.apk
+
+تنبيه:
+- هذا الإصلاح يعالج أخطاء تحليل build.gradle.kts الظاهرة في سجل البناء.
+- لم يتم تشغيل flutter analyze أو flutter build في بيئة إعداد الحزمة، لذلك لا أؤكد نجاح البناء النهائي.
+- لم يتم تحويل كل وظائف Dokan إلى Offline-first. التخزين المالي الحالي ما زال يعتمد SharedPreferences، والمزامنة الحالية تدعم المبيعات والمشتريات فقط. لا تعتبر المرتجعات والديون والمصروفات والصندوق متزامنة دون اتصال.
+- قبل نشر التطبيق على Google Play يجب إعداد مفتاح توقيع Release خاص بدل توقيع debug.
+- لم يتم تعديل قاعدة بيانات Supabase أو حذف أي بيانات.
