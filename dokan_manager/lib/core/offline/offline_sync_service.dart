@@ -5,7 +5,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'local_cache.dart';
 
-/// Replays locally committed sales and purchase receipts using their original
+/// Replays locally committed sales, purchase receipts and cash movements using their original
 /// idempotency UUID. A server-side business rejection is retained as conflict.
 class OfflineSyncService {
   OfflineSyncService._();
@@ -44,6 +44,8 @@ class OfflineSyncService {
             await client.rpc('create_sale', params: params);
           } else if (item['type'] == 'purchase') {
             await client.rpc('receive_purchase_with_batch', params: params);
+          } else if (item['type'] == 'cash_movement') {
+            await client.rpc('record_cash_movement', params: params);
           } else {
             await LocalCache.instance.updateOutbox('${item['id']}', {
               'status': 'conflict', 'last_error': 'نوع عملية غير معروف',

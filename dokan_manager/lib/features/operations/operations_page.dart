@@ -6,6 +6,8 @@ import 'package:cross_file/cross_file.dart';
 import '../../core/config/supabase_providers.dart';
 import '../../core/utils/uuid.dart';
 import '../../core/utils/report_export_service.dart';
+import '../../core/offline/local_cache.dart';
+import '../../core/offline/offline_sync_service.dart';
 
 class OperationsPage extends ConsumerStatefulWidget {
   const OperationsPage({super.key});
@@ -53,7 +55,30 @@ class _OperationsPageState extends ConsumerState<OperationsPage> with SingleTick
     final open=_sessions.where((s)=>s['status']=='open').toList();if(open.isEmpty){_message('افتح وردية أولاً');return;}
     final amount=TextEditingController();final desc=TextEditingController();var direction='in';var kind='deposit_in';
     final ok=await showDialog<bool>(context:context,builder:(ctx)=>Directionality(textDirection:TextDirection.rtl,child:StatefulBuilder(builder:(ctx,setD)=>AlertDialog(title:const Text('إيداع أو سحب من الصندوق'),content:Column(mainAxisSize:MainAxisSize.min,children:[DropdownButtonFormField<String>(value:direction,decoration:const InputDecoration(labelText:'الاتجاه'),items:const [DropdownMenuItem(value:'in',child:Text('إيداع داخل')),DropdownMenuItem(value:'out',child:Text('سحب خارج'))],onChanged:(v)=>setD(()=>direction=v??'in')),TextField(controller:amount,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'المبلغ بالريال')),TextField(controller:desc,decoration:const InputDecoration(labelText:'البيان / السبب'))]),actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('إلغاء')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('تسجيل الحركة'))]))));
-    if(ok==true){kind=direction=='in'?'deposit_in':'withdrawal_out';try{await ref.read(supabaseProvider).rpc('record_cash_movement',params:{'p_shop_id':_shopId,'p_session_id':open.first['id'],'p_movement_type':kind,'p_direction':direction,'p_amount':double.parse(amount.text),'p_description':desc.text});_message('تم تسجيل الحركة');_load();}catch(e){_message('تعذر تسجيل الحركة: $e');}}amount.dispose();desc.dispose();
+    if(ok==true){
+      kind=direction=='in'?'deposit_in':'withdrawal_out';
+      try {
+        final key=uuidV4();
+        final params={
+          'p_shop_id':_shopId,
+          'p_session_id':open.first['id'],
+          'p_movement_type':kind,
+          'p_direction':direction,
+          'p_amount':double.parse(amount.text),
+          'p_description':desc.text,
+          'p_idempotency_key':key,
+        };
+        await LocalCache.instance.enqueue({
+          'id':key,'type':'cash_movement','shop_id':_shopId,
+          'status':'pending','created_at':DateTime.now().toIso8601String(),
+          'params':params,
+        });
+        await OfflineSyncService.instance.sync();
+        _message('تم حفظ حركة الصندوق محلياً؛ ستتم مزامنتها عند توفر الاتصال');
+        _load();
+      } catch(e) { _message('تعذر حفظ حركة الصندوق محلياً: $e'); }
+    }
+    amount.dispose();desc.dispose();
   }
   Future<void> _closeCash(Map<String,dynamic> s) async {
     final c=TextEditingController(text:'${s['expected_amount']??s['opening_amount']??0}'); final note=TextEditingController();
