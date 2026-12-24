@@ -62,4 +62,4 @@ workflows:
             --dart-define=SUPABASE_PUBLISHABLE_KEY="$SUPABASE_KEY"
 
     artifacts:
-      - build/app/outputs/flutter-apk/app-release.apk
+  - dokan_manager/build/app/outputs/flutter-apk/app-release.apk
