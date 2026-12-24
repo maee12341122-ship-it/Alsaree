@@ -3,7 +3,8 @@ workflows:
     name: Dokan Manager - Android APK
     max_build_duration: 60
     instance_type: mac_mini_m2
-    # The Flutter project is stored in the dokan_manager subfolder of the repo.
+
+    # Flutter project location
     working_directory: dokan_manager
 
     environment:
@@ -17,49 +18,69 @@ workflows:
         script: |
           flutter --version
           java -version
-          echo "Gradle wrapper: $(grep '^distributionUrl=' android/gradle/wrapper/gradle-wrapper.properties || true)"
+          echo "Gradle wrapper:"
+          grep '^distributionUrl=' android/gradle/wrapper/gradle-wrapper.properties || true
           echo "AGP/Kotlin versions:"
           grep -E 'com.android.application|org.jetbrains.kotlin.android' android/settings.gradle.kts || true
 
       - name: Validate build configuration
         script: |
+          set -eu
+          test -f pubspec.yaml
           test -f android/settings.gradle.kts
           test -f android/app/build.gradle.kts
           test -f android/gradle/wrapper/gradle-wrapper.properties
+
           grep -E 'distributionUrl=|com.android.application|org.jetbrains.kotlin.android|android\.builtInKotlin|android\.newDsl' \
-            android/gradle/wrapper/gradle-wrapper.properties android/settings.gradle.kts android/gradle.properties || true
+            android/gradle/wrapper/gradle-wrapper.properties \
+            android/settings.gradle.kts \
+            android/gradle.properties || true
 
       - name: Validate Supabase build variables
         script: |
           set -eu
-          : "${SUPABASE_URL:?Missing SUPABASE_URL in the supabase_config group}"
+
+          : "${SUPABASE_URL:?Missing SUPABASE_URL in supabase_config}"
+
           SUPABASE_KEY="${SUPABASE_ANON_KEY:-${SUPABASE_PUBLISHABLE_KEY:-}}"
+
           if [ -z "$SUPABASE_KEY" ]; then
-            echo "Missing SUPABASE_ANON_KEY or SUPABASE_PUBLISHABLE_KEY in the supabase_config group"
+            echo "Missing SUPABASE_ANON_KEY or SUPABASE_PUBLISHABLE_KEY"
             exit 1
           fi
+
           case "$SUPABASE_URL" in
             https://*|http://*) ;;
-            *) echo "SUPABASE_URL must start with https:// or http://"; exit 1 ;;
+            *)
+              echo "SUPABASE_URL must start with https:// or http://"
+              exit 1
+              ;;
           esac
 
+          echo "Supabase configuration validated successfully."
+
       - name: Install Flutter dependencies
-        script: flutter pub get
+        script: |
+          flutter pub get
 
       - name: Analyze Dart code
-        script: flutter analyze --no-fatal-infos
+        script: |
+          flutter analyze --no-fatal-infos
 
       - name: Run tests
-        script: flutter test
+        script: |
+          flutter test
 
       - name: Build release APK
         script: |
           set -eu
+
           SUPABASE_KEY="${SUPABASE_ANON_KEY:-${SUPABASE_PUBLISHABLE_KEY:-}}"
+
           flutter build apk --release \
             --dart-define=SUPABASE_URL="$SUPABASE_URL" \
             --dart-define=SUPABASE_ANON_KEY="$SUPABASE_KEY" \
             --dart-define=SUPABASE_PUBLISHABLE_KEY="$SUPABASE_KEY"
 
     artifacts:
-  - dokan_manager/build/app/outputs/flutter-apk/app-release.apk
+      - dokan_manager/build/app/outputs/flutter-apk/app-release.apk
