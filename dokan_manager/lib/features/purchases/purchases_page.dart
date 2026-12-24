@@ -38,47 +38,55 @@ class _PurchasesPageState extends ConsumerState<PurchasesPage> {
   }
 
   Future<void> _load() async {
-    if (mounted) setState(() { _loading = true; _error = null; });
+    if (mounted && _products.isEmpty) setState(() { _loading = true; _error = null; });
+    var hasCachedData = false;
     try {
       final shop = await ref.read(activeShopProvider.future);
       _shopId = shop['id'] as String;
+
+      final cached = await Future.wait<dynamic>([
+        LocalCache.instance.readNamed(_shopId!, 'purchase_products'),
+        LocalCache.instance.readNamed(_shopId!, 'purchase_history'),
+        LocalCache.instance.readNamed(_shopId!, 'purchase_suppliers'),
+        LocalCache.instance.readNamed(_shopId!, 'purchase_fx'),
+      ]);
+      if (cached[0] is List) {
+        _products = (cached[0] as List).map((e) => Map<String, dynamic>.from(e as Map)).toList();
+        _purchases = cached[1] is List
+            ? (cached[1] as List).map((e) => Map<String, dynamic>.from(e as Map)).toList()
+            : [];
+        _suppliers = cached[2] is List
+            ? (cached[2] as List).map((e) => Map<String, dynamic>.from(e as Map)).toList()
+            : [];
+        _exchangeRate = (cached[3] as num?)?.toDouble() ?? 0;
+        await _appendPendingPurchases();
+        hasCachedData = true;
+        if (mounted) setState(() { _loading = false; _error = null; });
+      }
+
       final client = ref.read(supabaseProvider);
-      final results = await Future.wait([
+      final rows = await Future.wait<dynamic>([
         client.from('products').select('id,name,sku,sale_price_yer').eq('shop_id', _shopId!).eq('is_archived', false).order('name'),
         client.from('purchases').select().eq('shop_id', _shopId!).neq('status', 'voided').order('created_at', ascending: false).limit(200),
         client.from('app_settings').select('exchange_rate_yer_per_usd').eq('shop_id', _shopId!).maybeSingle(),
         client.from('suppliers').select('id,name,phone').eq('shop_id', _shopId!).order('name'),
-      ]);
-      _products = (results[0] as List).map((e) => Map<String, dynamic>.from(e)).toList();
-      _purchases = (results[1] as List).map((e) => Map<String, dynamic>.from(e)).toList();
-      final settings = results[2] as Map<String, dynamic>?;
+      ]).timeout(const Duration(seconds: 4));
+
+      _products = (rows[0] as List).map((e) => Map<String, dynamic>.from(e)).toList();
+      _purchases = (rows[1] as List).map((e) => Map<String, dynamic>.from(e)).toList();
+      final settings = rows[2] as Map<String, dynamic>?;
       _exchangeRate = (settings?['exchange_rate_yer_per_usd'] as num?)?.toDouble() ?? 0;
-      _suppliers = (results[3] as List).map((e) => Map<String, dynamic>.from(e)).toList();
+      _suppliers = (rows[3] as List).map((e) => Map<String, dynamic>.from(e)).toList();
+
       await LocalCache.instance.saveNamed(_shopId!, 'purchase_history', _purchases);
       await LocalCache.instance.saveNamed(_shopId!, 'purchase_products', _products);
       await LocalCache.instance.saveNamed(_shopId!, 'purchase_suppliers', _suppliers);
       await LocalCache.instance.saveNamed(_shopId!, 'purchase_fx', _exchangeRate);
       await _appendPendingPurchases();
-    } catch (error) {
-      if (_shopId == null) {
-        try { _shopId = (await ref.read(activeShopProvider.future))['id'] as String; } catch (_) {}
-      }
-      if (_shopId != null) {
-        final cachedProducts = await LocalCache.instance.readNamed(_shopId!, 'purchase_products');
-        final cachedSuppliers = await LocalCache.instance.readNamed(_shopId!, 'purchase_suppliers');
-        final cachedPurchases = await LocalCache.instance.readNamed(_shopId!, 'purchase_history');
-        final cachedFx = await LocalCache.instance.readNamed(_shopId!, 'purchase_fx');
-        if (cachedProducts is List) {
-          _products = cachedProducts.map((e) => Map<String, dynamic>.from(e as Map)).toList();
-          _suppliers = cachedSuppliers is List ? cachedSuppliers.map((e) => Map<String, dynamic>.from(e as Map)).toList() : [];
-          _purchases = cachedPurchases is List ? cachedPurchases.map((e) => Map<String, dynamic>.from(e as Map)).toList() : [];
-          _exchangeRate = (cachedFx as num?)?.toDouble() ?? 0;
-          await _appendPendingPurchases();
-        } else {
-          _error = 'لا توجد بيانات مشتريات محفوظة على هذا الجهاز. اتصل بالإنترنت لتهيئة البيانات. ($error)';
-        }
-      } else {
-        _error = '$error';
+      if (mounted) setState(() => _error = null);
+    } catch (_) {
+      if (!hasCachedData && mounted) {
+        setState(() => _error = 'لا توجد بيانات محفوظة للمشتريات بعد. افتح المحل بالإنترنت مرة واحدة لتحميلها.');
       }
     } finally {
       if (mounted) setState(() => _loading = false);
@@ -89,6 +97,8 @@ class _PurchasesPageState extends ConsumerState<PurchasesPage> {
     if (_shopId == null) return;
     final queued = await LocalCache.instance.outbox();
     for (final entry in queued.where((e) => e['shop_id'] == _shopId && e['type'] == 'purchase')) {
+      final localNumber = 'محلي-${entry['id'].toString().substring(0, 8)}';
+      if (_purchases.any((row) => row['invoice_number'] == localNumber)) continue;
       final params = Map<String, dynamic>.from(entry['params'] as Map? ?? {});
       final items = (params['p_items'] as List? ?? []).cast<Map>();
       final total = items.fold<double>(0, (sum, item) => sum +
@@ -169,7 +179,7 @@ class _PurchasesPageState extends ConsumerState<PurchasesPage> {
     String? supplierId;
     var currency = 'YER';
     final formKey = GlobalKey<FormState>();
-    double get total => lines.fold<double>(0, (sum, line) => sum + line.total);
+    double total() => lines.fold<double>(0, (sum, line) => sum + line.total);
 
     final saved = await showDialog<bool>(
       context: context,
@@ -246,14 +256,14 @@ class _PurchasesPageState extends ConsumerState<PurchasesPage> {
                   style: TextStyle(color: _exchangeRate > 0 ? Colors.green : Colors.red),
                 )),
                 const SizedBox(height: 10),
-                Text('إجمالي الفاتورة: ${total.toStringAsFixed(2)} $currency', style: Theme.of(ctx).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold)),
+                Text('إجمالي الفاتورة: ${total().toStringAsFixed(2)} $currency', style: Theme.of(ctx).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold)),
                 TextFormField(
                   controller: paid, keyboardType: const TextInputType.numberWithOptions(decimal: true),
                   decoration: InputDecoration(labelText: 'المدفوع الآن ($currency)'),
-                  validator: (v) { final value = num.tryParse(v ?? ''); if (value == null || value < 0) return 'أدخل مبلغاً صحيحاً'; if (value > total) return 'المدفوع أكبر من الإجمالي'; return null; },
+                  validator: (v) { final value = num.tryParse(v ?? ''); if (value == null || value < 0) return 'أدخل مبلغاً صحيحاً'; if (value > total()) return 'المدفوع أكبر من الإجمالي'; return null; },
                 ),
                 const SizedBox(height: 6),
-                Text('المتبقي للمورد: ${(total - (num.tryParse(paid.text) ?? 0)).toStringAsFixed(2)} $currency'),
+                Text('المتبقي للمورد: ${(total() - (num.tryParse(paid.text) ?? 0)).toStringAsFixed(2)} $currency'),
               ],
             ))),
           ),
@@ -293,9 +303,9 @@ class _PurchasesPageState extends ConsumerState<PurchasesPage> {
                     'id': key, 'type': 'purchase', 'shop_id': _shopId,
                     'created_at': DateTime.now().toIso8601String(), 'status': 'pending',
                     'params': params,
-                    'local_summary': {'items': items, 'total': total, 'paid': num.parse(paid.text), 'currency': currency},
+                    'local_summary': {'items': items, 'total': total(), 'paid': num.parse(paid.text), 'currency': currency},
                   });
-                  await OfflineSyncService.instance.sync();
+                  OfflineSyncService.instance.syncInBackground();
                   if (dialogContext.mounted) Navigator.pop(dialogContext, true);
                 } catch (error) {
                   setDialogState(() => _saving = false);
