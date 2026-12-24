@@ -14,11 +14,10 @@ class PurchasesPage extends ConsumerStatefulWidget {
 }
 
 class _PurchaseLine {
-  _PurchaseLine({required this.productId});
-
+  _PurchaseLine({required this.productId, this.quantity = 1, this.unitCost = 0});
   String productId;
-  int quantity = 1;
-  double unitCost = 0;
+  int quantity;
+  double unitCost;
   double get total => quantity * unitCost;
 }
 
@@ -170,7 +169,7 @@ class _PurchasesPageState extends ConsumerState<PurchasesPage> {
     String? supplierId;
     var currency = 'YER';
     final formKey = GlobalKey<FormState>();
-    double total() => lines.fold<double>(0, (sum, line) => sum + line.total);
+    double get total => lines.fold<double>(0, (sum, line) => sum + line.total);
 
     final saved = await showDialog<bool>(
       context: context,
@@ -247,14 +246,14 @@ class _PurchasesPageState extends ConsumerState<PurchasesPage> {
                   style: TextStyle(color: _exchangeRate > 0 ? Colors.green : Colors.red),
                 )),
                 const SizedBox(height: 10),
-                Text('إجمالي الفاتورة: ${total().toStringAsFixed(2)} $currency', style: Theme.of(ctx).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold)),
+                Text('إجمالي الفاتورة: ${total.toStringAsFixed(2)} $currency', style: Theme.of(ctx).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold)),
                 TextFormField(
                   controller: paid, keyboardType: const TextInputType.numberWithOptions(decimal: true),
                   decoration: InputDecoration(labelText: 'المدفوع الآن ($currency)'),
-                  validator: (v) { final value = num.tryParse(v ?? ''); if (value == null || value < 0) return 'أدخل مبلغاً صحيحاً'; if (value > total()) return 'المدفوع أكبر من الإجمالي'; return null; },
+                  validator: (v) { final value = num.tryParse(v ?? ''); if (value == null || value < 0) return 'أدخل مبلغاً صحيحاً'; if (value > total) return 'المدفوع أكبر من الإجمالي'; return null; },
                 ),
                 const SizedBox(height: 6),
-                Text('المتبقي للمورد: ${(total() - (num.tryParse(paid.text) ?? 0)).toStringAsFixed(2)} $currency'),
+                Text('المتبقي للمورد: ${(total - (num.tryParse(paid.text) ?? 0)).toStringAsFixed(2)} $currency'),
               ],
             ))),
           ),
@@ -294,7 +293,7 @@ class _PurchasesPageState extends ConsumerState<PurchasesPage> {
                     'id': key, 'type': 'purchase', 'shop_id': _shopId,
                     'created_at': DateTime.now().toIso8601String(), 'status': 'pending',
                     'params': params,
-                    'local_summary': {'items': items, 'total': total(), 'paid': num.parse(paid.text), 'currency': currency},
+                    'local_summary': {'items': items, 'total': total, 'paid': num.parse(paid.text), 'currency': currency},
                   });
                   await OfflineSyncService.instance.sync();
                   if (dialogContext.mounted) Navigator.pop(dialogContext, true);
