@@ -12,6 +12,7 @@ import '../../features/invoices/invoices_page.dart';
 import '../../features/products/products_page.dart';
 import '../../features/purchases/purchases_page.dart';
 import '../../features/pOS/pos_page.dart';
+import '../../features/reports/reports_page.dart';
 import '../../features/scanner/barcode_scanner_page.dart';
 import '../../features/settings/settings_page.dart';
 import '../../features/operations/operations_page.dart';
@@ -46,6 +47,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           GoRoute(path: '/expenses', builder: (_, __) => const ExpensesPage()),
           GoRoute(path: '/purchases', builder: (_, __) => const PurchasesPage()),
           GoRoute(path: '/operations', builder: (_, __) => const OperationsPage()),
+          GoRoute(path: '/reports', builder: (_, __) => const ReportsPage()),
         ],
       ),
     ],
