@@ -14,10 +14,11 @@ class PurchasesPage extends ConsumerStatefulWidget {
 }
 
 class _PurchaseLine {
-  _PurchaseLine({required this.productId, this.quantity = 1, this.unitCost = 0});
+  _PurchaseLine({required this.productId});
+
   String productId;
-  int quantity;
-  double unitCost;
+  int quantity = 1;
+  double unitCost = 0;
   double get total => quantity * unitCost;
 }
 
